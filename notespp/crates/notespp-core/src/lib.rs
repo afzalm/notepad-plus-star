@@ -1,6 +1,7 @@
 pub mod encoding;
 pub mod eol;
 pub mod langs;
+pub mod search;
 pub mod session;
 pub mod stylers;
 pub mod tabs;

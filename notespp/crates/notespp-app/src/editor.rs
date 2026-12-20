@@ -6,6 +6,37 @@ use notespp_core::langs::{LanguageDef, lexilla_name_for};
 use notespp_core::stylers::{StylerTheme, parse_hex_color};
 use scintilla_sys as sci;
 
+#[derive(Debug, Clone, Copy, Default)]
+pub struct FindOptions {
+    pub match_case: bool,
+    pub whole_word: bool,
+    pub regex: bool,
+    pub wrap_around: bool,
+}
+
+impl FindOptions {
+    fn to_scintilla_flags(self) -> usize {
+        let mut f = sci::SCFIND_NONE;
+        if self.match_case {
+            f |= sci::SCFIND_MATCHCASE;
+        }
+        if self.whole_word {
+            f |= sci::SCFIND_WHOLEWORD;
+        }
+        if self.regex {
+            f |= sci::SCFIND_REGEXP | sci::SCFIND_REGEXP_EMPTYMATCH_NOTAFTERMATCH;
+        }
+        f
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FindResult {
+    Found { start: isize, end: isize },
+    NotFound,
+    InvalidRegex(String),
+}
+
 pub struct Editor {
     raw: *mut sci::NppSciView,
 }
@@ -332,6 +363,225 @@ impl Editor {
     }
     pub fn select_all(&self) {
         self.send(sci::SCI_SELECTALL, 0, 0);
+    }
+
+    pub fn goto_line_col(&self, line: usize, col_char: usize, sel_len_char: usize) {
+        let line_idx = line.saturating_sub(1);
+        let line_start = self.send(sci::SCI_POSITIONFROMLINE, line_idx, 0);
+        let start = self.send(sci::SCI_POSITIONRELATIVE, line_start.max(0) as usize, col_char as isize);
+        let end = self.send(sci::SCI_POSITIONRELATIVE, start.max(0) as usize, sel_len_char.max(0) as isize);
+        self.send(sci::SCI_SETSEL, start.max(0) as usize, end.max(0));
+        self.send(sci::SCI_GOTOLINE, line_idx, 0);
+        self.send(sci::SCI_SCROLLCARET, 0, 0);
+    }
+
+    pub fn selected_single_line_text(&self) -> Option<String> {
+        let start = self.send(sci::SCI_GETSELECTIONSTART, 0, 0);
+        let end = self.send(sci::SCI_GETSELECTIONEND, 0, 0);
+        if end <= start || (end - start) > 512 {
+            return None;
+        }
+        let len = (end - start) as usize;
+        let mut buf = vec![0u8; len + 1];
+        self.send(sci::SCI_GETSELTEXT, 0, buf.as_mut_ptr() as isize);
+        let s = unsafe { CStr::from_ptr(buf.as_ptr() as *const i8) }
+            .to_string_lossy()
+            .into_owned();
+        if s.contains('\n') || s.contains('\r') || s.is_empty() {
+            None
+        } else {
+            Some(s)
+        }
+    }
+
+    fn search_in_range(&self, start: isize, end: isize, query: &str) -> isize {
+        self.send(sci::SCI_SETTARGETRANGE, start as usize, end);
+        let bytes = query.as_bytes();
+        self.send(
+            sci::SCI_SEARCHINTARGET,
+            bytes.len(),
+            bytes.as_ptr() as isize,
+        )
+    }
+
+    pub fn find_next(&self, query: &str, opts: FindOptions, forward: bool) -> FindResult {
+        if query.is_empty() {
+            return FindResult::NotFound;
+        }
+        self.send(sci::SCI_SETSEARCHFLAGS, opts.to_scintilla_flags(), 0);
+        let doc_len = self.text_length();
+        let sel_start = self.send(sci::SCI_GETSELECTIONSTART, 0, 0);
+        let sel_end = self.send(sci::SCI_GETSELECTIONEND, 0, 0);
+
+        let mut pos = if forward {
+            self.search_in_range(sel_end, doc_len, query)
+        } else {
+            self.search_in_range(sel_start, 0, query)
+        };
+
+        if pos < -1 {
+            return FindResult::InvalidRegex(
+                sci::last_regex_error().unwrap_or_else(|| "Invalid regular expression".into()),
+            );
+        }
+
+        if pos == -1 && opts.wrap_around {
+            pos = if forward {
+                self.search_in_range(0, sel_end.min(doc_len), query)
+            } else {
+                self.search_in_range(doc_len, sel_start.max(0), query)
+            };
+            if pos < -1 {
+                return FindResult::InvalidRegex(
+                    sci::last_regex_error().unwrap_or_else(|| "Invalid regular expression".into()),
+                );
+            }
+        }
+
+        if pos >= 0 {
+            let t_start = self.send(sci::SCI_GETTARGETSTART, 0, 0);
+            let t_end = self.send(sci::SCI_GETTARGETEND, 0, 0);
+            self.send(sci::SCI_SETSEL, t_start.max(0) as usize, t_end.max(0));
+            self.send(sci::SCI_SCROLLCARET, 0, 0);
+            FindResult::Found {
+                start: t_start,
+                end: t_end,
+            }
+        } else {
+            FindResult::NotFound
+        }
+    }
+
+    pub fn count_matches(&self, query: &str, opts: FindOptions) -> Result<usize, String> {
+        if query.is_empty() {
+            return Ok(0);
+        }
+        self.send(sci::SCI_SETSEARCHFLAGS, opts.to_scintilla_flags(), 0);
+        let doc_len = self.text_length();
+        let mut pos = 0isize;
+        let mut count = 0usize;
+        while pos <= doc_len {
+            let res = self.search_in_range(pos, doc_len, query);
+            if res < -1 {
+                return Err(sci::last_regex_error()
+                    .unwrap_or_else(|| "Invalid regular expression".into()));
+            }
+            if res == -1 {
+                break;
+            }
+            count += 1;
+            let t_end = self.send(sci::SCI_GETTARGETEND, 0, 0);
+            pos = if t_end > pos { t_end } else { pos + 1 };
+        }
+        Ok(count)
+    }
+
+    pub fn replace_current(
+        &self,
+        query: &str,
+        replacement: &str,
+        opts: FindOptions,
+    ) -> FindResult {
+        if query.is_empty() {
+            return FindResult::NotFound;
+        }
+        self.send(sci::SCI_SETSEARCHFLAGS, opts.to_scintilla_flags(), 0);
+        let sel_start = self.send(sci::SCI_GETSELECTIONSTART, 0, 0);
+        let sel_end = self.send(sci::SCI_GETSELECTIONEND, 0, 0);
+        if sel_end >= sel_start {
+            let res = self.search_in_range(sel_start, sel_end, query);
+            if res < -1 {
+                return FindResult::InvalidRegex(
+                    sci::last_regex_error().unwrap_or_else(|| "Invalid regular expression".into()),
+                );
+            }
+            if res >= 0 {
+                let t_start = self.send(sci::SCI_GETTARGETSTART, 0, 0);
+                let t_end = self.send(sci::SCI_GETTARGETEND, 0, 0);
+                if t_start == sel_start && t_end == sel_end {
+                    let msg = if opts.regex {
+                        sci::SCI_REPLACETARGETRE
+                    } else {
+                        sci::SCI_REPLACETARGET
+                    };
+                    let rep_bytes = replacement.as_bytes();
+                    let rep_len = self.send(msg, rep_bytes.len(), rep_bytes.as_ptr() as isize);
+                    if rep_len < 0 {
+                        return FindResult::InvalidRegex(
+                            sci::last_regex_error()
+                                .unwrap_or_else(|| "Invalid replacement pattern".into()),
+                        );
+                    }
+                    let new_end = t_start + rep_len;
+                    self.send(sci::SCI_SETSEL, new_end.max(0) as usize, new_end.max(0));
+                }
+            }
+        }
+        self.find_next(query, opts, true)
+    }
+
+    pub fn replace_all(
+        &self,
+        query: &str,
+        replacement: &str,
+        opts: FindOptions,
+    ) -> Result<usize, String> {
+        if query.is_empty() {
+            return Ok(0);
+        }
+        self.send(sci::SCI_SETSEARCHFLAGS, opts.to_scintilla_flags(), 0);
+        self.send(sci::SCI_BEGINUNDOACTION, 0, 0);
+
+        let mut pos = 0isize;
+        let mut count = 0usize;
+        let mut err_msg: Option<String> = None;
+
+        loop {
+            let doc_len = self.text_length();
+            if pos > doc_len {
+                break;
+            }
+            let res = self.search_in_range(pos, doc_len, query);
+            if res < -1 {
+                err_msg = Some(
+                    sci::last_regex_error()
+                        .unwrap_or_else(|| "Invalid regular expression".into()),
+                );
+                break;
+            }
+            if res == -1 {
+                break;
+            }
+            let t_start = self.send(sci::SCI_GETTARGETSTART, 0, 0);
+            let t_end = self.send(sci::SCI_GETTARGETEND, 0, 0);
+            let msg = if opts.regex {
+                sci::SCI_REPLACETARGETRE
+            } else {
+                sci::SCI_REPLACETARGET
+            };
+            let rep_bytes = replacement.as_bytes();
+            let rep_len = self.send(msg, rep_bytes.len(), rep_bytes.as_ptr() as isize);
+            if rep_len < 0 {
+                err_msg = Some(
+                    sci::last_regex_error()
+                        .unwrap_or_else(|| "Invalid replacement pattern".into()),
+                );
+                break;
+            }
+            count += 1;
+            pos = if t_end > t_start {
+                t_start + rep_len
+            } else {
+                t_start + rep_len + 1
+            };
+        }
+
+        self.send(sci::SCI_ENDUNDOACTION, 0, 0);
+        if let Some(err) = err_msg {
+            Err(err)
+        } else {
+            Ok(count)
+        }
     }
 }
 

@@ -45,6 +45,8 @@ unsafe extern "C" {
         cb: NppSciNotifyFn,
         userdata: *mut c_void,
     );
+    pub fn npp_sci_last_regex_error(buf: *mut c_char, buf_len: i32) -> i32;
+    pub fn npp_sci_self_test_boost_regex() -> i32;
 }
 
 // Core Scintilla message IDs (from scintilla/include/Scintilla.h)
@@ -77,6 +79,33 @@ pub const SCI_SETDOCPOINTER: u32 = 2358;
 pub const SCI_CREATEDOCUMENT: u32 = 2375;
 pub const SCI_ADDREFDOCUMENT: u32 = 2376;
 pub const SCI_RELEASEDOCUMENT: u32 = 2377;
+
+pub const SCI_BEGINUNDOACTION: u32 = 2078;
+pub const SCI_ENDUNDOACTION: u32 = 2079;
+pub const SCI_GETSELECTIONSTART: u32 = 2143;
+pub const SCI_GETSELECTIONEND: u32 = 2145;
+pub const SCI_GETSELTEXT: u32 = 2161;
+pub const SCI_SCROLLCARET: u32 = 2169;
+pub const SCI_SETTARGETSTART: u32 = 2190;
+pub const SCI_GETTARGETSTART: u32 = 2191;
+pub const SCI_SETTARGETEND: u32 = 2192;
+pub const SCI_GETTARGETEND: u32 = 2193;
+pub const SCI_REPLACETARGET: u32 = 2194;
+pub const SCI_REPLACETARGETRE: u32 = 2195;
+pub const SCI_SEARCHINTARGET: u32 = 2197;
+pub const SCI_SETSEARCHFLAGS: u32 = 2198;
+pub const SCI_SETTARGETRANGE: u32 = 2686;
+
+pub const SCFIND_NONE: usize = 0x0;
+pub const SCFIND_WHOLEWORD: usize = 0x2;
+pub const SCFIND_MATCHCASE: usize = 0x4;
+pub const SCFIND_REGEXP: usize = 0x0020_0000;
+pub const SCFIND_REGEXP_EMPTYMATCH_NOTAFTERMATCH: usize = 0x2000_0000;
+pub const SCFIND_REGEXP_DOTMATCHESNL: usize = 0x1000_0000;
+
+pub const SCI_GOTOLINE: u32 = 2024;
+pub const SCI_POSITIONFROMLINE: u32 = 2167;
+pub const SCI_POSITIONRELATIVE: u32 = 2670;
 
 pub const SCI_STYLECLEARALL: u32 = 2050;
 pub const SCI_STYLESETFORE: u32 = 2051;
@@ -173,6 +202,18 @@ pub fn list_lexers() -> Vec<String> {
     out
 }
 
+pub fn last_regex_error() -> Option<String> {
+    let mut buf = [0i8; 256];
+    let n = unsafe { npp_sci_last_regex_error(buf.as_mut_ptr(), buf.len() as i32) };
+    if n <= 0 {
+        return None;
+    }
+    unsafe { CStr::from_ptr(buf.as_ptr()) }
+        .to_str()
+        .ok()
+        .map(str::to_string)
+}
+
 pub fn cstr(s: &str) -> CString {
     CString::new(s).unwrap_or_else(|_| CString::new(s.replace('\0', "")).unwrap())
 }
@@ -188,5 +229,12 @@ mod tests {
         assert!(lexers.iter().any(|l| l == "rust"));
         assert!(lexers.iter().any(|l| l == "python"));
         assert!(lexers.iter().any(|l| l == "cpp"));
+    }
+
+    #[test]
+    fn boost_regex_lookbehind_and_error_work() {
+        let rc = unsafe { npp_sci_self_test_boost_regex() };
+        assert_eq!(rc, 0, "boost regex self-test failed with code {rc}");
+        assert!(last_regex_error().is_some());
     }
 }

@@ -1,11 +1,15 @@
 mod editor;
+mod find_bar;
+mod find_in_files;
 
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use editor::Editor;
+use editor::{Editor, FindResult};
+use find_bar::FindBar;
+use find_in_files::FindInFilesWindow;
 use notespp_core::encoding::{
     TextEncoding, decode_with_encoding, detect_and_decode, encode_text,
 };
@@ -24,9 +28,10 @@ use objc2_app_kit::{
     NSAlert, NSAlertFirstButtonReturn, NSAlertSecondButtonReturn, NSAlertStyle, NSApplication,
     NSApplicationActivationPolicy, NSApplicationDelegate, NSApplicationTerminateReply,
     NSAutoresizingMaskOptions, NSBackingStoreType, NSBox, NSBoxType, NSButton, NSColor,
-    NSControlStateValueOff, NSControlStateValueOn, NSEventModifierFlags, NSFont, NSMenu,
-    NSMenuItem, NSModalResponseOK, NSOpenPanel, NSSavePanel, NSTextField, NSView, NSWindow,
-    NSWindowDelegate, NSWindowStyleMask,
+    NSControl, NSControlStateValueOff, NSControlStateValueOn, NSControlTextEditingDelegate,
+    NSEventModifierFlags, NSFont, NSMenu, NSMenuItem, NSModalResponseOK, NSOpenPanel, NSSavePanel,
+    NSTextField, NSTextFieldDelegate, NSTextView, NSView, NSWindow, NSWindowDelegate,
+    NSWindowStyleMask,
 };
 use objc2_foundation::{
     MainThreadMarker, NSNotification, NSObject, NSPoint, NSRect, NSSize, NSString, NSTimer,
@@ -102,6 +107,7 @@ struct AppState {
     mtm: MainThreadMarker,
     window: Retained<NSWindow>,
     tab_strip: Retained<NSView>,
+    find_bar: FindBar,
     status_label: Retained<NSTextField>,
     editor: Editor,
     tabs: TabManager,
@@ -114,9 +120,128 @@ struct AppState {
     snapshot_menu_item: Option<Retained<NSMenuItem>>,
     backup_timer: Option<Retained<NSTimer>>,
     active_backup_dirty: bool,
+    find_in_files: Option<FindInFilesWindow>,
 }
 
 impl AppState {
+    fn layout_views(&self) {
+        let Some(content) = self.window.contentView() else {
+            return;
+        };
+        let bounds = content.bounds();
+        let w = bounds.size.width;
+        let h = bounds.size.height;
+        let find_h = self.find_bar.desired_height();
+
+        self.tab_strip.setFrame(NSRect::new(
+            NSPoint::new(0.0, h - TAB_BAR_HEIGHT),
+            NSSize::new(w, TAB_BAR_HEIGHT),
+        ));
+        self.find_bar
+            .layout(w, h - TAB_BAR_HEIGHT - find_h);
+
+        let ed_h = (h - TAB_BAR_HEIGHT - find_h - STATUS_BAR_HEIGHT).max(60.0);
+        let sci_nsview: &NSView = unsafe { &*(self.editor.nsview_ptr() as *const NSView) };
+        sci_nsview.setFrame(NSRect::new(
+            NSPoint::new(0.0, STATUS_BAR_HEIGHT),
+            NSSize::new(w, ed_h),
+        ));
+
+        self.status_label.setFrame(NSRect::new(
+            NSPoint::new(0.0, 0.0),
+            NSSize::new(w, STATUS_BAR_HEIGHT),
+        ));
+    }
+
+    fn show_find_bar(&mut self, replace_mode: bool) {
+        if let Some(sel_text) = self.editor.selected_single_line_text() {
+            self.find_bar
+                .find_field
+                .setStringValue(&NSString::from_str(&sel_text));
+        }
+        self.find_bar.set_mode(true, replace_mode);
+        self.find_bar.set_info("", false);
+        self.layout_views();
+        self.window
+            .makeFirstResponder(Some(&*self.find_bar.find_field));
+        unsafe { self.find_bar.find_field.selectText(None) };
+    }
+
+    fn close_find_bar(&mut self) {
+        if !self.find_bar.visible {
+            return;
+        }
+        self.find_bar.set_mode(false, false);
+        self.layout_views();
+        let sci_view: &NSView = unsafe { &*(self.editor.nsview_ptr() as *const NSView) };
+        self.window.makeFirstResponder(Some(sci_view));
+    }
+
+    fn run_find(&mut self, forward: bool) {
+        if !self.find_bar.visible {
+            self.show_find_bar(false);
+        }
+        let query = self.find_bar.query();
+        if query.is_empty() {
+            self.find_bar.set_info("", false);
+            return;
+        }
+        let opts = self.find_bar.options();
+        match self.editor.find_next(&query, opts, forward) {
+            FindResult::Found { .. } => {
+                self.find_bar.set_info("", false);
+                self.update_status();
+            }
+            FindResult::NotFound => {
+                self.find_bar.set_info("Not found", false);
+            }
+            FindResult::InvalidRegex(err) => {
+                self.find_bar.set_info(&format!("Regex error: {err}"), true);
+            }
+        }
+    }
+
+    fn run_count(&self) {
+        let query = self.find_bar.query();
+        if query.is_empty() {
+            self.find_bar.set_info("", false);
+            return;
+        }
+        match self.editor.count_matches(&query, self.find_bar.options()) {
+            Ok(n) => self.find_bar.set_info(&format!("{n} match(es)"), false),
+            Err(err) => self.find_bar.set_info(&format!("Regex error: {err}"), true),
+        }
+    }
+
+    fn run_replace_current(&mut self) {
+        let query = self.find_bar.query();
+        if query.is_empty() {
+            return;
+        }
+        let repl = self.find_bar.replacement();
+        let opts = self.find_bar.options();
+        match self.editor.replace_current(&query, &repl, opts) {
+            FindResult::Found { .. } => self.find_bar.set_info("Replaced", false),
+            FindResult::NotFound => self.find_bar.set_info("No more matches", false),
+            FindResult::InvalidRegex(err) => {
+                self.find_bar.set_info(&format!("Regex error: {err}"), true);
+            }
+        }
+    }
+
+    fn run_replace_all(&mut self) {
+        let query = self.find_bar.query();
+        if query.is_empty() {
+            return;
+        }
+        let repl = self.find_bar.replacement();
+        let opts = self.find_bar.options();
+        match self.editor.replace_all(&query, &repl, opts) {
+            Ok(n) => self.find_bar.set_info(&format!("Replaced {n}"), false),
+            Err(err) => self.find_bar.set_info(&format!("Regex error: {err}"), true),
+        }
+    }
+
     fn sync_active_tab_from_editor(&mut self) {
         let modified = self.editor.is_modified();
         let len = self.editor.text_length();
@@ -848,6 +973,78 @@ impl AppState {
         }
         self.persist_session();
     }
+
+    fn open_find_in_files_window(&mut self) {
+        if self.find_in_files.is_none() {
+            let target = self.delegate_target.clone().expect("delegate target");
+            let target_any: &AnyObject =
+                unsafe { &*(&*target as *const NotesAppDelegate as *const AnyObject) };
+            let fif = FindInFilesWindow::new(self.mtm, target_any);
+            if let Some(sel) = self.editor.selected_single_line_text() {
+                fif.find_field.setStringValue(&NSString::from_str(&sel));
+            }
+            self.find_in_files = Some(fif);
+        }
+        if let Some(fif) = self.find_in_files.as_ref() {
+            fif.show();
+        }
+    }
+
+    fn fif_browse(&mut self) {
+        if let Some(fif) = self.find_in_files.as_ref() {
+            fif.browse();
+        }
+    }
+
+    fn fif_start(&mut self) {
+        let target = self.delegate_target.clone().expect("delegate target");
+        let target_any: &AnyObject =
+            unsafe { &*(&*target as *const NotesAppDelegate as *const AnyObject) };
+        if let Some(fif) = self.find_in_files.as_mut() {
+            fif.start_search(target_any);
+        }
+    }
+
+    fn fif_cancel(&mut self) {
+        if let Some(fif) = self.find_in_files.as_mut() {
+            fif.cancel_search();
+        }
+    }
+
+    fn fif_poll(&mut self) {
+        let target = self.delegate_target.clone().expect("delegate target");
+        let target_any: &AnyObject =
+            unsafe { &*(&*target as *const NotesAppDelegate as *const AnyObject) };
+        if let Some(fif) = self.find_in_files.as_mut() {
+            fif.poll(self.mtm, target_any);
+        }
+    }
+
+    fn fif_open_result(&mut self, idx: usize) {
+        let Some(m) = self
+            .find_in_files
+            .as_ref()
+            .and_then(|fif| fif.results.borrow().get(idx).cloned())
+        else {
+            return;
+        };
+        let path = m.path.clone();
+        let line = m.line_number;
+        let sc = m.match_start_char;
+        let lc = m.match_len_char;
+        self.open_path(path);
+        self.editor.goto_line_col(line, sc, lc);
+        self.window.makeKeyAndOrderFront(None);
+        let sci_view: &NSView = unsafe { &*(self.editor.nsview_ptr() as *const NSView) };
+        self.window.makeFirstResponder(Some(sci_view));
+    }
+
+    fn fif_close(&mut self) {
+        if let Some(fif) = self.find_in_files.as_mut() {
+            fif.cancel_search();
+            fif.window.close();
+        }
+    }
 }
 
 fn prompt_save_changes(mtm: MainThreadMarker, display_name: &str) -> SaveChoice {
@@ -934,6 +1131,47 @@ define_class!(
 
     unsafe impl NSObjectProtocol for NotesAppDelegate {}
 
+    unsafe impl NSControlTextEditingDelegate for NotesAppDelegate {
+        #[unsafe(method(control:textView:doCommandBySelector:))]
+        unsafe fn control_text_view_do_command_by_selector(
+            &self,
+            control: &NSControl,
+            _text_view: &NSTextView,
+            command_selector: Sel,
+        ) -> bool {
+            if command_selector == sel!(insertNewline:) {
+                if let Some(st) = self.ivars().state.borrow().as_ref() {
+                    let mut state = st.borrow_mut();
+                    let is_repl = std::ptr::eq(
+                        control as *const NSControl as *const AnyObject,
+                        &*state.find_bar.replace_field as *const NSTextField as *const AnyObject,
+                    );
+                    if is_repl {
+                        state.run_replace_current();
+                    } else {
+                        state.run_find(true);
+                    }
+                    return true.into();
+                }
+            } else if command_selector == sel!(cancelOperation:) {
+                if let Some(st) = self.ivars().state.borrow().as_ref() {
+                    st.borrow_mut().close_find_bar();
+                    return true.into();
+                }
+            }
+            false.into()
+        }
+
+        #[unsafe(method(controlTextDidChange:))]
+        fn control_text_did_change(&self, _obj: &NSNotification) {
+            if let Some(st) = self.ivars().state.borrow().as_ref() {
+                st.borrow().find_bar.set_info("", false);
+            }
+        }
+    }
+
+    unsafe impl NSTextFieldDelegate for NotesAppDelegate {}
+
     unsafe impl NSWindowDelegate for NotesAppDelegate {
         #[unsafe(method(windowShouldClose:))]
         fn window_should_close(&self, _sender: &NSWindow) -> Bool {
@@ -997,6 +1235,17 @@ define_class!(
             let sci_nsview: &NSView = unsafe { &*(editor.nsview_ptr() as *const NSView) };
             content.addSubview(sci_nsview);
 
+            let self_as_any: &AnyObject = unsafe { &*(self as *const NotesAppDelegate as *const AnyObject) };
+            let field_delegate: &ProtocolObject<dyn NSTextFieldDelegate> = ProtocolObject::from_ref(self);
+            let find_bar = FindBar::new(
+                mtm,
+                bounds.size.width,
+                bounds.size.height - TAB_BAR_HEIGHT,
+                self_as_any,
+                field_delegate,
+            );
+            content.addSubview(&find_bar.container);
+
             let status_label = NSTextField::labelWithString(&NSString::from_str(""), mtm);
             status_label.setFrame(NSRect::new(
                 NSPoint::new(0.0, 0.0),
@@ -1023,6 +1272,7 @@ define_class!(
                 mtm,
                 window: window.clone(),
                 tab_strip,
+                find_bar,
                 status_label,
                 editor,
                 tabs,
@@ -1035,6 +1285,7 @@ define_class!(
                 snapshot_menu_item: None,
                 backup_timer: None,
                 active_backup_dirty: false,
+                find_in_files: None,
             }));
 
             let boxed = Box::new(state.clone());
@@ -1267,6 +1518,62 @@ define_class!(
             }
         }
 
+        #[unsafe(method(showFindAction:))]
+        fn show_find_action(&self, _sender: Option<&AnyObject>) {
+            if let Some(st) = self.ivars().state.borrow().as_ref() {
+                st.borrow_mut().show_find_bar(false);
+            }
+        }
+
+        #[unsafe(method(showReplaceAction:))]
+        fn show_replace_action(&self, _sender: Option<&AnyObject>) {
+            if let Some(st) = self.ivars().state.borrow().as_ref() {
+                st.borrow_mut().show_find_bar(true);
+            }
+        }
+
+        #[unsafe(method(closeFindBarAction:))]
+        fn close_find_bar_action(&self, _sender: Option<&AnyObject>) {
+            if let Some(st) = self.ivars().state.borrow().as_ref() {
+                st.borrow_mut().close_find_bar();
+            }
+        }
+
+        #[unsafe(method(findNextAction:))]
+        fn find_next_action(&self, _sender: Option<&AnyObject>) {
+            if let Some(st) = self.ivars().state.borrow().as_ref() {
+                st.borrow_mut().run_find(true);
+            }
+        }
+
+        #[unsafe(method(findPrevAction:))]
+        fn find_prev_action(&self, _sender: Option<&AnyObject>) {
+            if let Some(st) = self.ivars().state.borrow().as_ref() {
+                st.borrow_mut().run_find(false);
+            }
+        }
+
+        #[unsafe(method(countMatchesAction:))]
+        fn count_matches_action(&self, _sender: Option<&AnyObject>) {
+            if let Some(st) = self.ivars().state.borrow().as_ref() {
+                st.borrow().run_count();
+            }
+        }
+
+        #[unsafe(method(replaceCurrentAction:))]
+        fn replace_current_action(&self, _sender: Option<&AnyObject>) {
+            if let Some(st) = self.ivars().state.borrow().as_ref() {
+                st.borrow_mut().run_replace_current();
+            }
+        }
+
+        #[unsafe(method(replaceAllAction:))]
+        fn replace_all_action(&self, _sender: Option<&AnyObject>) {
+            if let Some(st) = self.ivars().state.borrow().as_ref() {
+                st.borrow_mut().run_replace_all();
+            }
+        }
+
         #[unsafe(method(backupTimerAction:))]
         fn backup_timer_action(&self, _timer: Option<&AnyObject>) {
             if let Some(st) = self.ivars().state.borrow().as_ref() {
@@ -1281,6 +1588,56 @@ define_class!(
         fn toggle_snapshot_action(&self, _sender: Option<&AnyObject>) {
             if let Some(st) = self.ivars().state.borrow().as_ref() {
                 st.borrow_mut().toggle_snapshot();
+            }
+        }
+
+        #[unsafe(method(showFindInFilesAction:))]
+        fn show_find_in_files_action(&self, _sender: Option<&AnyObject>) {
+            if let Some(st) = self.ivars().state.borrow().as_ref() {
+                st.borrow_mut().open_find_in_files_window();
+            }
+        }
+
+        #[unsafe(method(findInFilesBrowseAction:))]
+        fn find_in_files_browse_action(&self, _sender: Option<&AnyObject>) {
+            if let Some(st) = self.ivars().state.borrow().as_ref() {
+                st.borrow_mut().fif_browse();
+            }
+        }
+
+        #[unsafe(method(findInFilesStartAction:))]
+        fn find_in_files_start_action(&self, _sender: Option<&AnyObject>) {
+            if let Some(st) = self.ivars().state.borrow().as_ref() {
+                st.borrow_mut().fif_start();
+            }
+        }
+
+        #[unsafe(method(findInFilesCancelAction:))]
+        fn find_in_files_cancel_action(&self, _sender: Option<&AnyObject>) {
+            if let Some(st) = self.ivars().state.borrow().as_ref() {
+                st.borrow_mut().fif_cancel();
+            }
+        }
+
+        #[unsafe(method(findInFilesPollAction:))]
+        fn find_in_files_poll_action(&self, _timer: Option<&AnyObject>) {
+            if let Some(st) = self.ivars().state.borrow().as_ref() {
+                st.borrow_mut().fif_poll();
+            }
+        }
+
+        #[unsafe(method(findInFilesOpenResultAction:))]
+        fn find_in_files_open_result_action(&self, sender: &NSButton) {
+            let idx = sender.tag() as usize;
+            if let Some(st) = self.ivars().state.borrow().as_ref() {
+                st.borrow_mut().fif_open_result(idx);
+            }
+        }
+
+        #[unsafe(method(findInFilesCloseAction:))]
+        fn find_in_files_close_action(&self, _sender: Option<&AnyObject>) {
+            if let Some(st) = self.ivars().state.borrow().as_ref() {
+                st.borrow_mut().fif_close();
             }
         }
 
@@ -1424,6 +1781,47 @@ impl NotesAppDelegate {
         self.add_item(mtm, &edit_menu, "Select All", sel!(selectAllAction:), "a", None);
         edit_item.setSubmenu(Some(&edit_menu));
         menubar.addItem(&edit_item);
+
+        // Search menu
+        let search_item = NSMenuItem::new(mtm);
+        let search_menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str("Search"));
+        self.add_item(mtm, &search_menu, "Find…", sel!(showFindAction:), "f", None);
+        self.add_item(
+            mtm,
+            &search_menu,
+            "Replace…",
+            sel!(showReplaceAction:),
+            "h",
+            None,
+        );
+        search_menu.addItem(&NSMenuItem::separatorItem(mtm));
+        self.add_item(mtm, &search_menu, "Find Next", sel!(findNextAction:), "g", None);
+        self.add_item(
+            mtm,
+            &search_menu,
+            "Find Previous",
+            sel!(findPrevAction:),
+            "G",
+            Some(NSEventModifierFlags::Command | NSEventModifierFlags::Shift),
+        );
+        self.add_item(
+            mtm,
+            &search_menu,
+            "Count Matches",
+            sel!(countMatchesAction:),
+            "g",
+            Some(NSEventModifierFlags::Command | NSEventModifierFlags::Option),
+        );
+        self.add_item(
+            mtm,
+            &search_menu,
+            "Find in Files…",
+            sel!(showFindInFilesAction:),
+            "F",
+            Some(NSEventModifierFlags::Command | NSEventModifierFlags::Shift),
+        );
+        search_item.setSubmenu(Some(&search_menu));
+        menubar.addItem(&search_item);
 
         // Language menu
         let lang_item = NSMenuItem::new(mtm);

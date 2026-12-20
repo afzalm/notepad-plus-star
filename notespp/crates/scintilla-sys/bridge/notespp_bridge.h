@@ -33,6 +33,8 @@ int32_t npp_sci_lexer_count(void);
 int32_t npp_sci_lexer_name(uint32_t index, char *buf, int32_t buf_len);
 
 void npp_sci_set_notify_callback(NppSciView *view, NppSciNotifyFn cb, void *userdata);
+int32_t npp_sci_last_regex_error(char *buf, int32_t buf_len);
+int32_t npp_sci_self_test_boost_regex(void);
 
 #ifdef __cplusplus
 }

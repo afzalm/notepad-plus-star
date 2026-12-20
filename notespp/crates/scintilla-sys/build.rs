@@ -22,6 +22,7 @@ fn main() {
 
     let sci_dir = repo_root.join("scintilla");
     let lex_dir = repo_root.join("lexilla");
+    let boost_dir = repo_root.join("boostregex");
 
     println!("cargo:rerun-if-changed=bridge/notespp_bridge.h");
     println!("cargo:rerun-if-changed=bridge/notespp_bridge.mm");
@@ -44,13 +45,18 @@ fn main() {
         .files(&lex_files)
         .compile("lexilla");
 
-    // 2. Scintilla core (C++20)
-    let sci_core_files = collect_cxx(&sci_dir.join("src"));
+    // 2. Scintilla core + Notepad++ Boost.Regex (C++20)
+    let mut sci_core_files = collect_cxx(&sci_dir.join("src"));
+    sci_core_files.push(boost_dir.join("BoostRegExSearch.cxx"));
+    sci_core_files.push(boost_dir.join("UTF8DocumentIterator.cxx"));
     cc::Build::new()
         .cpp(true)
         .std("c++20")
         .include(sci_dir.join("include"))
         .include(sci_dir.join("src"))
+        .include(&boost_dir)
+        .define("SCI_OWNREGEX", None)
+        .define("BOOST_REGEX_STANDALONE", None)
         .define("NDEBUG", None)
         .warnings(false)
         .files(&sci_core_files)
@@ -74,6 +80,7 @@ fn main() {
         .include(sci_dir.join("cocoa"))
         .include(lex_dir.join("include"))
         .include(manifest_dir.join("bridge"))
+        .define("SCI_OWNREGEX", None)
         .define("NDEBUG", None)
         .warnings(false)
         .files(&sci_cocoa_files)
