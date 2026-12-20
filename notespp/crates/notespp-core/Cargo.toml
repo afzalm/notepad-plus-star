@@ -1,0 +1,10 @@
+[package]
+name = "notespp-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+chardetng = "1.0"
+encoding_rs = "0.8"
+roxmltree = "0.21"

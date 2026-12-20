@@ -1,0 +1,44 @@
+[package]
+name = "notespp-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "notespp"
+path = "src/main.rs"
+
+[dependencies]
+notespp-core = { path = "../notespp-core" }
+scintilla-sys = { path = "../scintilla-sys" }
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = [
+    "NSString",
+    "NSArray",
+    "NSURL",
+    "NSNotification",
+    "NSGeometry",
+    "NSTimer",
+] }
+objc2-app-kit = { version = "0.3", features = [
+    "NSApplication",
+    "NSRunningApplication",
+    "NSWindow",
+    "NSView",
+    "NSBox",
+    "NSButton",
+    "NSTextField",
+    "NSControl",
+    "NSMenu",
+    "NSMenuItem",
+    "NSEvent",
+    "NSColor",
+    "NSFont",
+    "NSOpenPanel",
+    "NSSavePanel",
+    "NSScreen",
+    "NSAlert",
+    "NSResponder",
+    "NSGraphics",
+    "NSLayoutConstraint",
+] }
