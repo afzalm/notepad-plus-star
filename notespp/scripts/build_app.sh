@@ -14,7 +14,7 @@ esac
 
 APP_NAME="Notes++"
 BUNDLE_ID="com.notespp.notespp"
-VERSION="0.1.0"
+VERSION="1.0.0"
 
 APP="$ROOT/target/$BIN_DIR/$APP_NAME.app"
 

@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Notes++ — a cross-platform editor inspired by Notepad++</title>
+  <meta name="description" content="Notes++ is a fast, native macOS code editor built in Rust with Scintilla + Lexilla. Inspired by Notepad++ (GPL-3.0)." />
+  <style>
+    :root {
+      --bg: #1b1f32;
+      --bg2: #2e334e;
+      --accent: #f0a13c;
+      --accent-hi: #ffcd78;
+      --text: #e8eaf2;
+      --muted: #9aa1b8;
+      --card: #232841;
+      --border: #3a4064;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: linear-gradient(180deg, var(--bg2) 0%, var(--bg) 100%);
+      color: var(--text);
+      min-height: 100vh;
+      line-height: 1.6;
+    }
+    .container { max-width: 960px; margin: 0 auto; padding: 0 24px 80px; }
+    header { text-align: center; padding: 72px 0 40px; }
+    .logo {
+      width: 128px; height: 128px; margin: 0 auto 24px;
+      background: linear-gradient(180deg, var(--bg2), var(--bg));
+      border-radius: 26px; position: relative;
+      box-shadow: 0 12px 40px rgba(0,0,0,.45);
+      border: 1px solid var(--border);
+    }
+    .logo::before, .logo::after {
+      content: "+"; position: absolute; top: 50%; left: 50%;
+      transform: translate(-50%, -54%);
+      color: var(--accent); font-weight: 800; font-size: 84px;
+      text-shadow: 0 2px 12px rgba(240,161,60,.35);
+    }
+    .logo::after { transform: translate(6%, -46%); color: var(--accent-hi); }
+    h1 { font-size: 3rem; font-weight: 800; letter-spacing: -1px; }
+    h1 span { color: var(--accent); }
+    .tagline { color: var(--muted); font-size: 1.2rem; margin-top: 8px; }
+    .badges { margin-top: 16px; display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+    .badge {
+      background: var(--card); border: 1px solid var(--border); color: var(--muted);
+      padding: 4px 12px; border-radius: 999px; font-size: .85rem;
+    }
+    .badge b { color: var(--text); }
+    .cta { margin-top: 36px; display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; }
+    .btn {
+      display: inline-block; padding: 14px 28px; border-radius: 12px;
+      font-weight: 700; text-decoration: none; font-size: 1.05rem;
+      transition: transform .12s ease, box-shadow .12s ease;
+    }
+    .btn:hover { transform: translateY(-2px); }
+    .btn-primary {
+      background: linear-gradient(180deg, var(--accent-hi), var(--accent));
+      color: #1b1f32; box-shadow: 0 8px 24px rgba(240,161,60,.35);
+    }
+    .btn-secondary { background: var(--card); color: var(--text); border: 1px solid var(--border); }
+    .meta { color: var(--muted); font-size: .9rem; margin-top: 14px; text-align: center; }
+    section { margin-top: 56px; }
+    h2 { font-size: 1.6rem; margin-bottom: 18px; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 14px; padding: 18px 20px;
+    }
+    .card h3 { color: var(--accent-hi); font-size: 1.02rem; margin-bottom: 6px; }
+    .card p { color: var(--muted); font-size: .95rem; }
+    code, pre {
+      font-family: "SF Mono", Menlo, Consolas, monospace;
+      background: #151827; border-radius: 8px;
+    }
+    code { padding: 2px 6px; font-size: .9em; color: var(--accent-hi); }
+    pre { padding: 16px 18px; overflow-x: auto; border: 1px solid var(--border); }
+    pre code { background: none; padding: 0; color: var(--text); }
+    .install p { color: var(--muted); margin-bottom: 10px; }
+    footer { text-align: center; color: var(--muted); font-size: .9rem; margin-top: 80px; }
+    footer a { color: var(--accent); }
+    .note { color: var(--muted); font-size: .9rem; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="logo" aria-hidden="true"></div>
+      <h1>Notes<span>++</span></h1>
+      <p class="tagline">A fast, native macOS code editor — Rust + Scintilla + Lexilla, inspired by Notepad++</p>
+      <div class="badges">
+        <span class="badge">version <b>v1.0.0</b></span>
+        <span class="badge">macOS <b>12+</b></span>
+        <span class="badge">license <b>GPL-3.0</b></span>
+        <span class="badge">engine <b>Scintilla 5.7 + Lexilla 5.6</b></span>
+      </div>
+      <div class="cta">
+        <a class="btn btn-primary" href="releases/Notes++-v1.0.dmg" download>⬇ Download for macOS (v1.0)</a>
+        <a class="btn btn-secondary" href="https://github.com/afzalm/notepad-plus-star/tree/notespp/step1-engine/notespp">View source</a>
+      </div>
+      <p class="meta">Universal build for Intel Macs · 3.5&nbsp;MB · notarization pending — right-click → Open on first launch</p>
+    </header>
+
+    <section>
+      <h2>Features</h2>
+      <div class="grid">
+        <div class="card"><h3>Real Scintilla editing core</h3><p>The same battle-tested engine Notepad++ uses: fast buffers, multi-level undo, folding, margins.</p></div>
+        <div class="card"><h3>128+ language lexers</h3><p>Lexilla highlights everything from Rust and C++ to Python, SQL, YAML and Markdown.</p></div>
+        <div class="card"><h3>Boost.Regex search</h3><p>Notepad++-identical regex with lookbehind &amp; backreferences in Find/Replace and Find in Files.</p></div>
+        <div class="card"><h3>Multi-tab documents</h3><p>Independent undo stacks per tab, unsaved-change prompts, <code>new N</code> untitled buffers.</p></div>
+        <div class="card"><h3>Session restore</h3><p>Reopens tabs, cursors, scroll positions and unsaved drafts across restarts (5&nbsp;s autosave backups).</p></div>
+        <div class="card"><h3>Encodings</h3><p>UTF-8 / BOM / UTF-16 LE &amp; BE detection, legacy codepages (Windows-1252, Shift_JIS, GBK…), convert &amp; reopen.</p></div>
+        <div class="card"><h3>Notepad++ theming</h3><p>Reads the original <code>langs.model.xml</code> &amp; <code>stylers.model.xml</code> for keywords and colors.</p></div>
+        <div class="card"><h3>Native macOS UI</h3><p>AppKit menus, tab strip, status bar, Finder “Open With”, dark-mode aware — no Electron.</p></div>
+      </div>
+    </section>
+
+    <section class="install">
+      <h2>Install</h2>
+      <p>Download the DMG, open it, and drag <b>Notes++.app</b> into your Applications folder. Or build from source:</p>
+      <pre><code>git clone https://github.com/afzalm/notepad-plus-star
+cd notepad-plus-star
+git checkout notespp/step1-engine
+cd notespp
+cargo run -p notespp-app          # dev run
+./scripts/build_app.sh --release  # produce Notes++.app</code></pre>
+      <p style="margin-top:10px" class="note">Requirements for building: macOS 12+, Xcode command line tools, Rust 1.85+ (edition 2024).</p>
+    </section>
+
+    <section>
+      <h2>Keyboard shortcuts</h2>
+      <div class="grid">
+        <div class="card"><h3>⌘F / ⌘H</h3><p>Find / Replace bar (Enter = next, Esc = close)</p></div>
+        <div class="card"><h3>⌘⇧F</h3><p>Find in Files (parallel search with filters)</p></div>
+        <div class="card"><h3>⌘N / ⌘O / ⌘W</h3><p>New tab / Open / Close tab</p></div>
+        <div class="card"><h3>⌘S / ⌘⇧S / ⌘⌥S</h3><p>Save / Save As / Save All</p></div>
+        <div class="card"><h3>⌘⇧] / ⌘⇧[</h3><p>Next / previous tab</p></div>
+        <div class="card"><h3>⌘G / ⌘⇧G</h3><p>Find next / previous</p></div>
+      </div>
+    </section>
+
+    <section>
+      <h2>What is Notes++?</h2>
+      <p style="color:var(--muted)">
+        Notes++ is a ground-up macOS shell written in Rust (<code>objc2</code>/AppKit) around the vendored
+        <b>Scintilla</b> and <b>Lexilla</b> C++ libraries that power Notepad++ — plus Notepad++'s
+        Boost.Regex search integration. It lives in the
+        <a href="https://github.com/afzalm/notepad-plus-star/tree/notespp/step1-engine/notespp" style="color:var(--accent)">notespp/</a>
+        folder of this fork, alongside the untouched upstream Windows code.
+        It is an independent project and is <i>not</i> affiliated with or endorsed by the Notepad++ team.
+      </p>
+    </section>
+
+    <footer>
+      <p>Notes++ v1.0 · GPL-3.0 · built with 🦀 Rust + Scintilla/Lexilla</p>
+      <p><a href="https://github.com/afzalm/notepad-plus-star">github.com/afzalm/notepad-plus-star</a></p>
+    </footer>
+  </div>
+</body>
+</html>
