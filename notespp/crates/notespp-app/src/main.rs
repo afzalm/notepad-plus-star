@@ -34,7 +34,8 @@ use objc2_app_kit::{
     NSWindowStyleMask,
 };
 use objc2_foundation::{
-    MainThreadMarker, NSNotification, NSObject, NSPoint, NSRect, NSSize, NSString, NSTimer,
+    MainThreadMarker, NSArray, NSNotification, NSObject, NSPoint, NSRect, NSSize, NSString,
+    NSTimer,
 };
 use scintilla_sys::{
     NppSciNotification, SCN_MODIFIED, SCN_SAVEPOINTLEFT, SCN_SAVEPOINTREACHED, SCN_UPDATEUI,
@@ -1367,6 +1368,17 @@ define_class!(
         #[unsafe(method(applicationShouldTerminateAfterLastWindowClosed:))]
         fn should_terminate_after_last_window_closed(&self, _sender: &NSApplication) -> Bool {
             Bool::YES
+        }
+
+        #[unsafe(method(application:openFiles:))]
+        fn application_open_files(&self, _sender: &NSApplication, filenames: &NSArray<NSString>) {
+            if let Some(st) = self.ivars().state.borrow().as_ref() {
+                let mut state = st.borrow_mut();
+                for i in 0..filenames.count() {
+                    let s = filenames.objectAtIndex(i).to_string();
+                    state.open_path(PathBuf::from(s));
+                }
+            }
         }
 
         #[unsafe(method(newDocumentAction:))]
